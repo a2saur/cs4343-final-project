@@ -5,8 +5,8 @@ Functions for processing images
 
 def resize_images(img):
     # TODO
-    return img
+    return img, scale
 
-def crop_images(img):
+def slice_image(img, xMin, yMin, width, height):
     # TODO
-    return img
+    return [img]
