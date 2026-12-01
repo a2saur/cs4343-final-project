@@ -1,0 +1,129 @@
+# AG: setup
+import copy
+import random
+
+import numpy as np
+import matplotlib.pyplot as plt
+
+import torch
+import torch.nn as nn
+from torch.utils.data import DataLoader, Subset, TensorDataset
+
+from data_loaders import make_loaders
+from model import CustomCNN, initialize_weights
+from model_training import fit_model, evaluate
+from plotting_helpers import plot_history
+
+
+# --- SETUP ---
+SEED = 42
+FINAL_EPOCHS = 50
+
+random.seed(SEED)
+np.random.seed(SEED)
+torch.manual_seed(SEED)
+if torch.cuda.is_available():
+    torch.cuda.manual_seed_all(SEED)
+
+if torch.cuda.is_available():
+    DEVICE = torch.device("cuda")
+elif hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
+    DEVICE = torch.device("mps")
+else:
+    DEVICE = torch.device("cpu")
+
+print("Device:", DEVICE)
+
+
+
+# --- DATA LOADERS ---
+train_loader, val_loader, test_loader = make_loaders(
+    batch_size=128,
+    val_size=5000,
+    num_workers=0,
+    seed=SEED,
+)
+
+print("Training samples:", len(train_loader.dataset))
+print("Validation samples:", len(val_loader.dataset))
+print("Test samples:", len(test_loader.dataset))
+
+assert len(train_loader.dataset) == 45000
+assert len(val_loader.dataset) == 5000
+assert len(test_loader.dataset) == 10000
+
+X_batch, y_batch = next(iter(train_loader))
+assert X_batch.ndim == 4 and X_batch.shape[1:] == (3, 32, 32)
+assert y_batch.ndim == 1
+print("One minibatch:", X_batch.shape, y_batch.shape)
+
+
+
+# --- TRAINING ---
+# Create smaller loaders for hyperparameter tuning.
+TUNE_TRAIN_SIZE = min(10000, len(train_loader.dataset))
+TUNE_VAL_SIZE = min(2000, len(val_loader.dataset))
+
+_tune_train_dataset = Subset(train_loader.dataset, range(TUNE_TRAIN_SIZE))
+_tune_val_dataset = Subset(val_loader.dataset, range(TUNE_VAL_SIZE))
+
+candidate_configs = [
+    {"lr": 0.03, "weight_decay": 5e-4},
+    {"lr": 0.05, "weight_decay": 5e-4},
+    {"lr": 0.10, "weight_decay": 5e-4},
+    {"lr": 0.10, "weight_decay": 1e-4},
+]
+
+search_results = []
+
+for config in candidate_configs:
+    lr = config["lr"]
+    wd = config["weight_decay"]
+    tune_train_loader = DataLoader(
+        _tune_train_dataset, batch_size=128, shuffle=True, num_workers=0
+    )
+    tune_val_loader = DataLoader(
+        _tune_val_dataset, batch_size=128, shuffle=False, num_workers=0
+    )
+    model = CustomCNN()
+    model.apply(initialize_weights)
+    history = fit_model(
+        model, tune_train_loader, tune_val_loader,
+        lr=lr, weight_decay=wd, epochs=4,
+        device=DEVICE, verbose=False
+    )
+    search_results.append({
+        "lr": lr,
+        "weight_decay": wd,
+        "val_acc": history["val_acc"][-1],
+        "val_loss": history["val_loss"][-1],
+    })
+best_config = max(search_results, key=lambda r: r["val_acc"])
+print("Best configuration:", best_config)
+
+
+
+# --- FINAL TRAINING ---
+final_model = CustomCNN(num_classes=10)
+final_model.apply(initialize_weights)
+
+final_history = fit_model(
+    final_model,
+    train_loader,
+    val_loader,
+    lr=float(best_config["lr"]),
+    weight_decay=float(best_config["weight_decay"]),
+    epochs=FINAL_EPOCHS,
+    device=DEVICE,
+    verbose=True,
+)
+
+# --- PLOTS ---
+plot_history(final_history)
+
+# --- TEST SET EVALUATION ---
+criterion = nn.CrossEntropyLoss()
+test_loss, test_acc = evaluate(final_model, test_loader, criterion, DEVICE)
+
+print(f"Test loss: {test_loss:.4f}")
+print(f"Test accuracy: {100 * test_acc:.2f}%")
