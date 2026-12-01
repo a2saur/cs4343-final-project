@@ -9,3 +9,4 @@
  - `data/raw-data` - Data downloaded from Mapillary (*not pushed to git*)
  - `data/cleaned-data` - Data that has been run through data preprocessing scripts (*not pushed to git*)
  - `data/data-preprocessing-code` - Scripts for formatting the data for model use
+`model` - Contains model setup and training scripts
