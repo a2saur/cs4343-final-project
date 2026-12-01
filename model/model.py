@@ -17,23 +17,69 @@ class CustomCNN(nn.Module):
         """
         super().__init__()
 
-        self.stem = nn.Sequential(
-            ConvBNReLU(3, 8, kernel_size=3, stride=1, padding=1)
-        )
-        self.stage1 = nn.Sequential(
-            SkipConnectionBlock(8, 8),
-            SkipConnectionBlock(8, 8)
-        )
-        self.stage2 = nn.Sequential(
-            SkipConnectionBlock(8, 16, stride=2),
-            SkipConnectionBlock(16, 16, stride=1)
-        )
-        self.stage3 = nn.Sequential(
-            SkipConnectionBlock(16, 32, stride=2),
-            SkipConnectionBlock(32, 32, stride=1)
-        )
-        self.pool = nn.AdaptiveAvgPool2d((1, 1))
-        self.fc = nn.Linear(32, num_classes)
+        # O = [I - K + 2P]/S + 1
+        self.layers = [
+            # 850 x 500 x 3 -> 425 x 250 x 64 (original paper: 224 x 224 x 64)
+            nn.Sequential(ConvBNReLU(3, 64, kernel_size=7, stride=2, padding=3)),
+            # 425 x 250 x 64 -> 212 x 125 x 64 (original paper: 112 x 112 x 64)
+            nn.MaxPool2d((2, 2), stride=2),
+
+            # 212 x 125 x 64 -> 212 x 125 x 192 (original paper: 112 x 112 x 192)
+            nn.Sequential(ConvBNReLU(64, 192, kernel_size=3, stride=1, padding=1)),
+            # 212 x 125 x 192 -> 106 x 62 x 192
+            nn.MaxPool2d((2, 2), stride=2),
+
+            nn.Sequential(
+                # 106 x 62 x 192 -> 106 x 62 x 128
+                ConvBNReLU(192, 128, kernel_size=1, stride=1, padding=0),
+                # 106 x 62 x 128 -> 106 x 62 x 256
+                ConvBNReLU(128, 256, kernel_size=3, stride=1, padding=1),
+                # 106 x 62 x 256 -> 106 x 62 x 256
+                ConvBNReLU(256, 256, kernel_size=1, stride=1, padding=0),
+                # 106 x 62 x 256 -> 106 x 62 x 512
+                ConvBNReLU(256, 512, kernel_size=3, stride=1, padding=1)
+            ),
+            # 106 x 62 x 512 -> 53 x 31 x 512
+            nn.MaxPool2d((2, 2), stride=2),
+
+            nn.Sequential(
+                ConvBNReLU(512, 256, kernel_size=1, stride=1, padding=0),
+                ConvBNReLU(256, 512, kernel_size=3, stride=1, padding=1),
+                ConvBNReLU(512, 256, kernel_size=1, stride=1, padding=0),
+                ConvBNReLU(256, 512, kernel_size=3, stride=1, padding=1),
+                ConvBNReLU(512, 256, kernel_size=1, stride=1, padding=0),
+                ConvBNReLU(256, 512, kernel_size=3, stride=1, padding=1),
+                ConvBNReLU(512, 256, kernel_size=1, stride=1, padding=0),
+                ConvBNReLU(256, 512, kernel_size=3, stride=1, padding=1),
+
+                ConvBNReLU(512, 512, kernel_size=1, stride=1, padding=0),
+                ConvBNReLU(512, 1024, kernel_size=3, stride=1, padding=1),
+            ),
+            # 53 x 31 x 1024 -> 26 x 15 x 1024
+            nn.MaxPool2d((2, 2), stride=2),
+
+            nn.Sequential(
+                ConvBNReLU(1024, 512, kernel_size=1, stride=1, padding=0),
+                ConvBNReLU(512, 1024, kernel_size=3, stride=1, padding=1),
+                ConvBNReLU(1024, 512, kernel_size=1, stride=1, padding=0),
+                ConvBNReLU(512, 1024, kernel_size=3, stride=1, padding=1),
+
+                ConvBNReLU(1024, 1024, kernel_size=3, stride=1, padding=1),
+                # 26 x 15 x 1024 -> 13 x 8 x 1024
+                ConvBNReLU(1024, 1024, kernel_size=3, stride=2, padding=1),
+            ),
+
+            # 13 x 7 x 1024 -> 13 x 8 x 1024
+            nn.Sequential(
+                ConvBNReLU(1024, 1024, kernel_size=3, stride=1, padding=1),
+                ConvBNReLU(1024, 1024, kernel_size=3, stride=1, padding=1),
+            ),
+
+            nn.Flatten(),
+            nn.Linear(13*8*1024, 2048),
+            nn.Dropout(0.5),
+            nn.Linear(2048, 13*8*(5+5+5))
+        ]
 
     def forward(self, x):
         """Map a minibatch of RGB images to raw class logits.

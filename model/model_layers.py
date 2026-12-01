@@ -43,7 +43,7 @@ are the same and BN(Conv(X)) otherwise.
 Final output Y = ReLU(F(X) + S(X))
 '''
 class SkipConnectionBlock(nn.Module):
-    def __init__(self, in_channels, out_channels, stride=1):
+    def __init__(self, in_channels, out_channels, stride=1, kernel_size=3):
         """Construct the two-convolution main path and a matching shortcut.
 
         Args:
@@ -58,7 +58,7 @@ class SkipConnectionBlock(nn.Module):
         super().__init__()
 
         self.block1 = nn.Sequential(ConvBNReLU(in_channels, out_channels, stride=stride))
-        self.block2 = nn.Conv2d(out_channels, out_channels, kernel_size=3, stride=1, padding=1, bias=False)
+        self.block2 = nn.Conv2d(out_channels, out_channels, kernel_size=kernel_size, stride=stride, padding=1, bias=False)
         self.block3 = nn.BatchNorm2d(out_channels)
         if stride == 1 and in_channels == out_channels:
             self.shortcut = nn.Identity()
