@@ -1,5 +1,4 @@
 '''
-[For Conner to do]
 Functions for applying filters to images
 '''
 
