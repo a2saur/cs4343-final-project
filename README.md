@@ -23,10 +23,10 @@
     - `model/postprocessing` - Scripts for processing the model's output
         - `bboxes.py`: contains **iou** function, which calculates the iou of two bounding boxes
         - `nms.py`: contains **greedy_nms** function, which performs greedy non-maximum suppression on the model's output
-        - `visualize_bboxes.py`: contains **visualize_bboxes** function, which overlays identified bounding boxes and their labels on an image
     - `data_loaders.py`: contains **make_loaders** function to be called for training the model
     - `model_layers.py`: contains **ConvBNReLU** and **SkipConnectionBlock** (not currently used) classes
     - `model_training.py`: contains **fit_model** and **evaluate** functions for training and evaluating the model
     - `model.py`: contains **CustomCNN** class and **initialize_weights** function for the model
     - `plotting_helpers.py`: contains **plot_history** function to visualize the model performance history
     - `train_model.py`: runs training and evaluation on the model
+    - `visualize_bboxes.py`: contains **visualize_bboxes** function, which overlays identified bounding boxes and their labels on an image
