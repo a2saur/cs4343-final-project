@@ -16,7 +16,7 @@
     - `data/data-preprocessing-code` - Scripts for formatting the data for model use
         - `data_preprocessing.py`: runs preprocessing
         - `image_filters.py`: contains a **blur_image** and **noise_image** functions to apply filters to an image
-        - `image_processing`: contains **resize_images** and **slice_image** functions to take care of scaling and slicing an image
+        - `image_processing`: contains **resize_image** and **slice_image** functions to take care of scaling and slicing an image
         - `json_data_processing`: contains **get_formatted_row** function to get appropriate bounding boxes in a csv format
         - `saving_loading_helpers`: contains **load_image**, **save_image**, and **load_data** to help handle loading and saving
 - `model` - Contains model setup and training scripts

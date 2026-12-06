@@ -1,18 +1,19 @@
 import json
 import os
 from PIL import Image, ImageDraw, ImageColor, ImageFont
+import pandas as pd
 
 LABELS = ["complementary", "regulatory", "warning", "other", "information"]
 
 # Modified from Mapillary's example
-def visualize_bboxes(image_key, bboxes, color='green', alpha=125, font=None):
+def visualize_bboxes(image_key, bboxes, color='green', alpha=125, font=None, img_folder='../../data/cleaned-data/images'):
     try:
         font = ImageFont.truetype('arial.ttf', 15)
     except:
         print('Falling back to default font...')
         font = ImageFont.load_default()
 
-    with Image.open(os.path.join('../../data/cleaned-data/images', '{:s}.jpg'.format(image_key))) as img:
+    with Image.open(os.path.join(img_folder, '{:s}.jpg'.format(image_key))) as img:
         img = img.convert('RGBA')
         img_draw = ImageDraw.Draw(img)
 
@@ -44,3 +45,35 @@ def visualize_bboxes(image_key, bboxes, color='green', alpha=125, font=None):
         img = Image.alpha_composite(img, rects)
 
         return img
+
+def one_hot_label(label):
+    oneHotLbl = [0]*5
+    oneHotLbl[LABELS.index(label)] = 1
+    return oneHotLbl
+
+
+def visualize_image(image_key, img_folder='../../data/cleaned-data/images', csv_path='../../data/cleaned-data/cleaned_data.csv'):
+    df = pd.read_csv(csv_path)
+    # img_name, objectX_exists, objectX_label, objectX_ambiguous, objectX_out-of-frame, 
+    # objectX_xmin, objectX_xmax, objectX_ymin, objectX_ymax
+    imgInfo = df.loc[df["img_name"] == image_key].to_dict('records')[0]
+    bboxes = []
+
+    for i in range(1, 8):
+        if imgInfo["object"+str(i)+"_exists"]:
+            bbox = [
+                imgInfo["object"+str(i)+"_xmin"],
+                imgInfo["object"+str(i)+"_xmax"],
+                imgInfo["object"+str(i)+"_ymin"],
+                imgInfo["object"+str(i)+"_ymax"],
+                1]
+            bbox += one_hot_label(imgInfo["object"+str(i)+"_label"])
+            bboxes.append(bbox)
+        else:
+            break
+
+    return visualize_bboxes(image_key, bboxes, img_folder=img_folder)
+
+if __name__ == "__main__":
+    IMG_KEY = "Bh36Ed4HBJatMpSNnFTgTw_U1"
+    visualize_image(IMG_KEY, "../../data/sample_data/cleaned_images", "../../data/sample_data/cleaned_data.csv").show()
