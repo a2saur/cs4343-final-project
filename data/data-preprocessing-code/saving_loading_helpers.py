@@ -1,5 +1,4 @@
 '''
-[For Alexa to do]
 Helper functions for saving and loading data for preprocessing
 '''
 from PIL import Image

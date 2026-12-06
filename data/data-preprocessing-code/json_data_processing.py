@@ -1,5 +1,4 @@
 '''
-[For Alexa to do]
 Functions for processing json data
 '''
 
@@ -24,12 +23,19 @@ def get_cropped_objects(objects, xMin, xMax, yMin, yMax):
     newObjs = []
     for obj in objects:
         bbox = obj["bbox"]
-        if bbox["xmin"] < xMin or bbox["xmax"] > xMax:
+        if bbox["xmax"] < xMin or bbox["xmin"] > xMax:
             pass
-        elif bbox["ymin"] < yMin or bbox["ymax"] > yMax:
+        elif bbox["ymax"] < yMin or bbox["ymin"] > yMax:
             pass
         else:
-            newObjs.append(obj)
+            newObj = obj.copy()
+            newObj["bbox"] = {
+                "xmin": max(bbox["xmin"], xMin) - xMin,
+                "xmax": min(bbox["xmax"], xMax) - xMin,
+                "ymin": max(bbox["ymin"], yMin) - yMin,
+                "ymax": min(bbox["ymax"], yMax) - yMin
+            }
+            newObjs.append(newObj)
     return newObjs
 
 def get_large_objects(objects, minW, minH):
@@ -45,17 +51,22 @@ def get_large_objects(objects, minW, minH):
     return newObjs
 
 def sort_object_sizes(objects):
-    return dict(sorted(objects, key=lambda obj: (obj["bbox"]["xmax"]-obj["bbox"]["xmin"])*(obj["bbox"]["ymax"]-obj["bbox"]["ymin"])), reverse=True)
+    return sorted(
+        objects,
+        key=lambda obj: ((obj["bbox"]["xmax"] - obj["bbox"]["xmin"]) * (obj["bbox"]["ymax"] - obj["bbox"]["ymin"])),
+        reverse=True
+    )
 
 def get_formatted_row(data, scale, xMin, xMax, yMin, yMax, minW=15, minH=15, maxObjects=7):
     objects = data["objects"]
     objects = get_scaled_objects(objects, scale)
     objects = get_cropped_objects(objects, xMin, xMax, yMin, yMax)
+    objects = sort_object_sizes(objects)
     objects = get_large_objects(objects, minW, minH)
 
     imgInfo = {}
-    for i in range(1, maxObjects+1):
-        objNum = "object"+str(i)
+    for i in range(maxObjects):
+        objNum = "object"+str(i+1)
         if i >= len(objects):
             imgInfo[objNum+"_exists"] = 0
             for vals in ["label", "ambiguous", "out-of-frame", "xmin", "xmax", "ymin", "ymax"]:
