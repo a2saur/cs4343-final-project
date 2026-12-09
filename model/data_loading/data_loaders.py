@@ -1,5 +1,5 @@
 import os
-from traffic_dataset import TrafficDataset
+from data_loading.traffic_dataset import TrafficDataset
 from torch.utils.data import random_split
 from torch.utils.data import DataLoader
 import torch

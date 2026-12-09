@@ -1,25 +1,40 @@
+import torch
+
 def iou(bbox1, bbox2):
     """
-    Takes in two bounding boxes and calculates the intersection over union
-
-    Args:
-        bbox1: an array of [xmin, xmax, ymin, ymax] for the first bounding box
-        bbox2: an array of [xmin, xmax, ymin, ymax] for the second bounding box
-
-    Returns:
-        Int, calculated intersection over union
+    Bounding boxes formatted as [xmin, xmax, ymin, ymax].
     """
-    minXInter = max(bbox1[0], bbox2[0])
-    minYInter = max(bbox1[2], bbox2[2])
-    maxXInter = min(bbox1[1], bbox2[1])
-    maxYInter = min(bbox1[3], bbox2[3])
 
-    intersectArea = max(0, (maxXInter-minXInter)) * max(0, (maxYInter-minYInter))
-    bbox1Area = (bbox1[1]-bbox1[0]) * (bbox1[3]-bbox1[2])
-    bbox2Area = (bbox2[1]-bbox2[0]) * (bbox2[3]-bbox2[2])
+    minXInter = torch.maximum(bbox1[0], bbox2[0])
+    minYInter = torch.maximum(bbox1[2], bbox2[2])
+    maxXInter = torch.minimum(bbox1[1], bbox2[1])
+    maxYInter = torch.minimum(bbox1[3], bbox2[3])
+
+    intersectWidth = torch.clamp(maxXInter - minXInter, min=0)
+    intersectHeight = torch.clamp(maxYInter - minYInter, min=0)
+
+    intersectArea = intersectWidth * intersectHeight
+
+    bbox1Area = (
+        torch.clamp(bbox1[1] - bbox1[0], min=0) *
+        torch.clamp(bbox1[3] - bbox1[2], min=0)
+    )
+
+    bbox2Area = (
+        torch.clamp(bbox2[1] - bbox2[0], min=0) *
+        torch.clamp(bbox2[3] - bbox2[2], min=0)
+    )
+
     unionArea = bbox1Area + bbox2Area - intersectArea
 
-    if unionArea == 0:
-        return 0
-    else:
-        return intersectArea/unionArea
+    return intersectArea / torch.clamp(unionArea, min=1e-8)
+
+def corners_to_center_size(bbox):
+    """
+    Takes in a bbox with [xmin, xmax, ymin, ymax] and returns [centerX, centerY, width, height]
+    """
+    midX = (bbox[0] + bbox[1])/2
+    midY = (bbox[2] + bbox[3])/2
+    width = bbox[1] - bbox[0]
+    height = bbox[3] - bbox[2]
+    return [midX, midY, width, height]

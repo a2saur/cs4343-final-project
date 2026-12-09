@@ -4,21 +4,11 @@ from model_layers import *
 
 
 class CustomCNN(nn.Module):
-    def __init__(self, num_classes=10):
-        """
-        Build a three-stage CNN with two residual blocks per stage.
-
-        Args:
-            num_classes: Number of output logits per image; defaults to the 10 CIFAR-10 classes.
-
-        Notes:
-            Use stage widths 8, 16, 32, downsample at the start of stages 2 and 3,
-            then apply global average pooling and a linear classifier.
-        """
+    def __init__(self):
         super().__init__()
 
         # O = [I - K + 2P]/S + 1
-        self.layers = [
+        self.layers = nn.ModuleList([
             # 850 x 500 x 3 -> 425 x 250 x 64 (original paper: 224 x 224 x 64)
             nn.Sequential(ConvBNReLU(3, 64, kernel_size=7, stride=2, padding=3)),
             # 425 x 250 x 64 -> 212 x 125 x 64 (original paper: 112 x 112 x 64)
@@ -79,24 +69,12 @@ class CustomCNN(nn.Module):
             nn.Linear(13*8*1024, 2048),
             nn.Dropout(0.5),
             nn.Linear(2048, 13*8*(5+5+5))
-        ]
+        ])
 
     def forward(self, x):
-        """Map a minibatch of RGB images to raw class logits.
+        for layer in self.layers:
+            x = layer(x)
 
-        Args:
-            x: Input image tensor of shape (B, 3, 32, 32).
-
-        Returns:
-            Logits of shape (B, num_classes), without softmax, suitable for cross-entropy.
-        """
-        x = self.stem(x)
-        x = self.stage1(x)
-        x = self.stage2(x)
-        x = self.stage3(x)
-        x = self.pool(x)
-        x = torch.flatten(x, 1)
-        x = self.fc(x)
         return x
 
 

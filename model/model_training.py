@@ -1,85 +1,192 @@
 import copy
 import torch
 import torch.nn as nn
+from postprocessing.nms import greedy_nms
+from postprocessing.bboxes import iou, corners_to_center_size
+import numpy as np
 
-def train_one_epoch(model, loader, criterion, optimizer, device):
+def get_object_for_cell(x, y, bboxes, labels):
+    # 850 x 500 -> 13 x 8
+    # bboxes in xmin, xmax, ymin, ymax
+    minX = (850/13)*x
+    maxX = (850/13)*(x+1)
+    minY = (500/8)*y
+    maxY = (500/8)*(y+1)
+    for i in range(len(bboxes)):
+        centeredBBox = corners_to_center_size(bboxes[i]) # formatted centerX, centerY, width, height
+        if centeredBBox[0] >= minX and centeredBBox[0] <= maxX:
+            if centeredBBox[1] >= minY and centeredBBox[1] <= maxY:
+                return bboxes[i], labels[i]
+    return None, None
+
+def calc_losses(predictions, real_bboxes, real_labels, lambaCoords=5, lambdaNoObj=0.5):
+    # Predictions: (13 x 8 x 15)
+    #   xmin, xmax, ymin, ymax, confidence, 
+    #   xmin, xmax, ymin, ymax, confidence, labels
+
+    coordLoss = predictions.new_zeros(())
+    confidenceLoss = predictions.new_zeros(())
+    noObjConfidenceLoss = predictions.new_zeros(())
+    classLoss = predictions.new_zeros(())
+    for y in range(8):
+        for x in range(13):
+            cell_pred = predictions[y, x]
+            bbox1 = cell_pred[0:5]
+            bbox2 = cell_pred[5:10]
+            classes = cell_pred[10:15]
+            real_bbox, real_class_tensor = get_object_for_cell(x, y, real_bboxes, real_labels)
+
+            if real_bbox is not None:
+                # compare bbox and such
+                iou1 = iou(bbox1[:4], real_bbox)
+                iou2 = iou(bbox2[:4], real_bbox)
+
+                if iou1.detach().item() >= iou2.detach().item():
+                    responsible = bbox1
+                    other = bbox2
+                    best_iou = iou1
+                else:
+                    responsible = bbox2
+                    other = bbox1
+                    best_iou = iou2
+
+                # Coordinate loss
+                single_coordLoss = (responsible[0] - real_bbox[0])**2
+                single_coordLoss += (responsible[1] - real_bbox[1])**2
+                single_coordLoss += (responsible[2] - real_bbox[2])**2
+                single_coordLoss += (responsible[3] - real_bbox[3])**2
+                coordLoss += single_coordLoss
+
+                # Confidence loss
+                confidenceLoss += (responsible[4] - best_iou.detach()) ** 2
+
+                # No-object confidence loss for the other box
+                noObjConfidenceLoss += other[4] ** 2
+
+                # Classification loss
+                single_classLoss = ((classes - real_class_tensor) ** 2).sum()
+                classLoss += single_classLoss
+            else:
+                # Both boxes are responsible for identifying that there are no objects
+                noObjConfidenceLoss += bbox1[4] ** 2
+                noObjConfidenceLoss += bbox2[4] ** 2
+
+    total_loss = (
+        lambaCoords * coordLoss
+        + confidenceLoss
+        + lambdaNoObj * noObjConfidenceLoss
+        + classLoss
+    )
+
+    print(
+        "Coord:", coordLoss.item(),
+        "Confidence:", confidenceLoss.item(),
+        "NoObj:", noObjConfidenceLoss.item(),
+        "Class:", classLoss.item()
+    )
+
+    return total_loss
+
+def train_one_epoch(model, loader, optimizer, device):
     """
     Train for one epoch and aggregate metrics over all examples.
-
-    Args:
-        model: Classification model producing raw logits of shape (B, K).
-        loader: Nonempty iterable of (images, labels) minibatches.
-        criterion: Mean-reduced classification loss, normally nn.CrossEntropyLoss().
-        optimizer: Optimizer used to clear gradients and update model parameters.
-        device: Device on which to run the model and minibatches.
-
-    Returns:
-        Tuple (average_loss, accuracy), weighted by example count across the
-        entire loader. Accuracy is a fraction in [0, 1].
-
-    Notes:
-        Set training mode and update parameters in place.
     """
     model.train()
     
     total_loss = 0.0
     total_correct = 0
     total_examples = 0
-    for images, labels in loader:
+    for images, bboxes, labels in loader:
         images = images.to(device, non_blocking=True)
-        labels = labels.to(device, non_blocking=True)
+        bboxes = [bbox.to(device) for bbox in bboxes]
+        labels = [
+            torch.tensor(label, dtype=torch.float32, device=device)
+            for label in labels
+        ]
         
         optimizer.zero_grad()
         
         logits = model(images)
-        loss = criterion(logits, labels)
+        batch_losses = []
+        for i in range(logits.shape[0]):
+            loss = calc_losses(
+                logits[i],
+                bboxes[i],
+                labels[i]
+            )
+            batch_losses.append(loss)
+
+        batch_loss = torch.stack(batch_losses).mean()
         
-        loss.backward()
+        batch_loss.backward()
         
         optimizer.step()
         
-        batch_size = labels.size(0)
-        total_loss += loss.item() * batch_size
-        total_correct += (logits.argmax(dim=1) == labels).sum().item()
+        batch_size = images.size(0)
+        total_loss += batch_loss.item() * batch_size
+        # total_correct += (logits.argmax(dim=1) == labels).sum().item()
         total_examples += batch_size
-    return total_loss/total_examples, total_correct/total_examples
+    return total_loss/total_examples#, total_correct/total_examples
 
 @torch.no_grad()
-def evaluate(model, loader, criterion, device):
-    """Evaluate classification loss and accuracy without gradient updates.
-
-    Args:
-        model: Classification model producing raw logits of shape (B, K).
-        loader: Nonempty iterable of (images, labels) minibatches.
-        criterion: Mean-reduced classification loss, normally nn.CrossEntropyLoss().
-        device: Device on which to run the model and minibatches.
-
-    Returns:
-        Tuple (average_loss, accuracy), weighted by example count across the
-        entire loader. Accuracy is a fraction in [0, 1].
-
-    Notes:
-        Set evaluation mode so BatchNorm uses saved running statistics.
-    """
+def evaluate(model, loader, device):
     model.eval()
-    
+
     total_loss = 0.0
-    total_correct = 0
     total_examples = 0
-    
-    for images, labels in loader:
+
+    for images, bboxes, labels in loader:
         images = images.to(device, non_blocking=True)
-        labels = labels.to(device, non_blocking=True)
-        
+        bboxes = [bbox.to(device) for bbox in bboxes]
+        labels = [
+            torch.tensor(label, dtype=torch.float32, device=device)
+            for label in labels
+        ]
+
         logits = model(images)
-        loss = criterion(logits, labels)
-        
-        batch_size = labels.size(0)
-        total_loss += loss.item() * batch_size
-        total_correct += (logits.argmax(dim=1) == labels).sum().item()
+
+        batch_size = images.size(0)
+        batch_losses = []
+
+        for i in range(batch_size):
+            loss = calc_losses(logits[i], bboxes[i], labels[i])
+            batch_losses.append(loss)
+
+        batch_loss = torch.stack(batch_losses).mean()
+
+        total_loss += batch_loss.item() * batch_size
         total_examples += batch_size
+
+    return total_loss / total_examples
+# @torch.no_grad()
+# def evaluate(model, loader, device):
+    # """
+    # Evaluate classification loss and accuracy without gradient updates.
+    # """
+    # model.eval()
+    
+    # total_loss = 0.0
+    # total_correct = 0
+    # total_examples = 0
+    
+    # for images, bboxes, labels in loader:
+    #     images = images.to(device, non_blocking=True)
+    #     bboxes = [bbox.to(device) for bbox in bboxes]
+    #     labels = [
+    #         torch.tensor(label, dtype=torch.float32, device=device)
+    #         for label in labels
+    #     ]
         
-    return total_loss/total_examples, total_correct/total_examples
+    #     logits = model(images)
+    #     loss = calc_losses(logits, bboxes, labels)
+    #     pred = greedy_nms(logits) # will return bboxes with coords, confidence, labels
+        
+    #     batch_size = labels.size(0)
+    #     total_loss += loss.item() * batch_size
+    #     total_correct += (logits.argmax(dim=1) == labels).sum().item()
+    #     total_examples += batch_size
+        
+    # return total_loss/total_examples, total_correct/total_examples
 
 def fit_model(
     model,
@@ -88,34 +195,14 @@ def fit_model(
     lr=0.1,
     weight_decay=5e-4,
     epochs=50,
-    device=DEVICE,
-    verbose=True,
+    device=None,
 ):
+    if device is None:
+        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     """
     Train with Nesterov SGD and restore the best validation-accuracy checkpoint.
-
-    Args:
-        model: CNN to move to device and train in place.
-        train_loader: Training minibatches with augmentation and shuffling.
-        val_loader: Validation minibatches used for checkpoint selection.
-        lr: Initial learning rate alpha; defaults to 0.1.
-        weight_decay: SGD L2 penalty coefficient; defaults to 5e-4.
-        epochs: Training epochs and CosineAnnealingLR T_max; defaults to 50.
-        device: Execution device; defaults to DEVICE.
-        verbose: Whether to print epoch metrics; defaults to True.
-
-    Returns:
-        History dictionary with train_loss, val_loss, train_acc, val_acc, and
-        lr lists. Accuracies are fractions; lr is recorded before each scheduler
-        step. The supplied model is restored to its best validation checkpoint.
-
-    Notes:
-        Use cross-entropy, SGD momentum=0.9 with nesterov=True and weight_decay,
-        and a cosine learning-rate schedule. Do not use test data for selection.
     """
     model = model.to(device)
-    
-    criterion = nn.CrossEntropyLoss()
     
     optimizer = torch.optim.SGD(
         model.parameters(), momentum=0.9,
@@ -125,30 +212,39 @@ def fit_model(
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=epochs)
     
     history = {
-        "train_loss": [], "val_loss": [],
-        "train_acc": [], "val_acc": [], "lr": []
+        "train_loss": [], 
+        "val_loss": [],
+        # "train_acc": [], 
+        # "val_acc": [], 
+        "lr": []
     }
     best_val_acc = -float("inf")
     best_state = copy.deepcopy(model.state_dict())
     
     
     for epoch in range(1, epochs+1):
-    
-        train_loss, train_acc = train_one_epoch(
-            model, train_loader, criterion, optimizer, device
+        train_loss = train_one_epoch(
+            model, train_loader, optimizer, device
         )
+        # train_loss, train_acc = train_one_epoch(
+        #     model, train_loader, optimizer, device
+        # )
     
-        val_loss, val_acc = evaluate(model, val_loader, criterion, device)
+        val_loss = evaluate(model, val_loader, device)
+        # val_loss, val_acc = evaluate(model, val_loader, device)
     
-        if val_acc > best_val_acc:
+        # if val_acc > best_val_acc:
+        #     best_val_acc = val_acc
+        #     best_state = copy.deepcopy(model.state_dict())
+        if val_loss > best_val_acc:
             best_val_acc = val_acc
             best_state = copy.deepcopy(model.state_dict())
     
         current_lr = optimizer.param_groups[0]["lr"]
         history["train_loss"].append(float(train_loss))
         history["val_loss"].append(float(val_loss))
-        history["train_acc"].append(float(train_acc))
-        history["val_acc"].append(float(val_acc))
+        # history["train_acc"].append(float(train_acc))
+        # history["val_acc"].append(float(val_acc))
         history["lr"].append(float(current_lr))
     
         scheduler.step()

@@ -75,5 +75,5 @@ def visualize_image(image_key, img_folder='../../data/cleaned-data/images', csv_
     return visualize_bboxes(image_key, bboxes, img_folder=img_folder)
 
 if __name__ == "__main__":
-    IMG_KEY = "Bh36Ed4HBJatMpSNnFTgTw_U1"
+    IMG_KEY = "jnq7pZRo5ezsdSnHS-SfmQ_N2"
     visualize_image(IMG_KEY, "../../data/sample_data/cleaned_images", "../../data/sample_data/cleaned_data.csv").show()

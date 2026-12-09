@@ -3,7 +3,7 @@ from PIL import Image
 import pandas as pd
 import numpy as np
 import os
-from visualize_bboxes import one_hot_label
+from data_loading.visualize_bboxes import one_hot_label
 
 class TrafficDataset(torch.utils.data.Dataset):
     def __init__(self, image_dir, annotation_file, max_objects=7):
