@@ -1,6 +1,6 @@
-# AG: setup
 import copy
 import random
+import time
 
 import numpy as np
 import matplotlib.pyplot as plt
@@ -9,10 +9,11 @@ import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader, Subset, TensorDataset
 
-from data_loaders import make_loaders
+from data_loading.data_loaders import make_loaders
 from model import CustomCNN, initialize_weights
 from model_training import fit_model, evaluate
 from plotting_helpers import plot_history
+from data_loading.data_loaders import collate_fn
 
 
 # --- SETUP ---
@@ -38,8 +39,8 @@ print("Device:", DEVICE)
 
 # --- DATA LOADERS ---
 train_loader, val_loader, test_loader = make_loaders(
+    root="../data/cleaned-data",
     batch_size=128,
-    val_size=5000,
     num_workers=0,
     seed=SEED,
 )
@@ -48,14 +49,15 @@ print("Training samples:", len(train_loader.dataset))
 print("Validation samples:", len(val_loader.dataset))
 print("Test samples:", len(test_loader.dataset))
 
-assert len(train_loader.dataset) == 45000
-assert len(val_loader.dataset) == 5000
-assert len(test_loader.dataset) == 10000
+# X_batch, y_batch = next(iter(train_loader))
+img_batch, bboxes_batch, labels_batch = next(iter(train_loader))
+print("Images:", img_batch.shape)
+print("Number of images:", len(bboxes_batch))
 
-X_batch, y_batch = next(iter(train_loader))
-assert X_batch.ndim == 4 and X_batch.shape[1:] == (3, 32, 32)
-assert y_batch.ndim == 1
-print("One minibatch:", X_batch.shape, y_batch.shape)
+for i in range(min(3, len(bboxes_batch))):
+    print(f"Image {i}:")
+    print("  Bounding boxes:", bboxes_batch[i].shape)
+    print("Number of labels:", len(labels_batch[i]))
 
 
 
@@ -80,50 +82,58 @@ for config in candidate_configs:
     lr = config["lr"]
     wd = config["weight_decay"]
     tune_train_loader = DataLoader(
-        _tune_train_dataset, batch_size=128, shuffle=True, num_workers=0
+        _tune_train_dataset, batch_size=128, shuffle=True, num_workers=0, collate_fn=collate_fn
     )
     tune_val_loader = DataLoader(
-        _tune_val_dataset, batch_size=128, shuffle=False, num_workers=0
+        _tune_val_dataset, batch_size=128, shuffle=False, num_workers=0, collate_fn=collate_fn
     )
     model = CustomCNN()
+    print("Parameters:", sum(p.numel() for p in model.parameters()))
+    print("Trainable parameters:", sum(
+        p.numel() for p in model.parameters() if p.requires_grad
+    ))
     model.apply(initialize_weights)
+    startTime = time.time()
     history = fit_model(
         model, tune_train_loader, tune_val_loader,
         lr=lr, weight_decay=wd, epochs=4,
-        device=DEVICE, verbose=False
+        device=DEVICE
     )
+    endTime = time.time()
+    print("Time taken:", endTime-startTime)
     search_results.append({
         "lr": lr,
         "weight_decay": wd,
-        "val_acc": history["val_acc"][-1],
+        # "val_acc": history["val_acc"][-1],
         "val_loss": history["val_loss"][-1],
     })
-best_config = max(search_results, key=lambda r: r["val_acc"])
+# best_config = max(search_results, key=lambda r: r["val_acc"])
+best_config = min(search_results, key=lambda r: r["val_loss"])
 print("Best configuration:", best_config)
 
 
 
 # --- FINAL TRAINING ---
-final_model = CustomCNN(num_classes=10)
-final_model.apply(initialize_weights)
+# final_model = CustomCNN(num_classes=10)
+# final_model.apply(initialize_weights)
 
-final_history = fit_model(
-    final_model,
-    train_loader,
-    val_loader,
-    lr=float(best_config["lr"]),
-    weight_decay=float(best_config["weight_decay"]),
-    epochs=FINAL_EPOCHS,
-    device=DEVICE,
-    verbose=True,
-)
+# final_history = fit_model(
+#     final_model,
+#     train_loader,
+#     val_loader,
+#     lr=float(best_config["lr"]),
+#     weight_decay=float(best_config["weight_decay"]),
+#     epochs=FINAL_EPOCHS,
+#     device=DEVICE,
+#     verbose=True,
+# )
 
-# --- PLOTS ---
-plot_history(final_history)
+# # --- PLOTS ---
+# plot_history(final_history)
 
-# --- TEST SET EVALUATION ---
-criterion = nn.CrossEntropyLoss()
-test_loss, test_acc = evaluate(final_model, test_loader, criterion, DEVICE)
+# # --- TEST SET EVALUATION ---
+# criterion = nn.CrossEntropyLoss()
+# test_loss, test_acc = evaluate(final_model, test_loader, criterion, DEVICE)
 
-print(f"Test loss: {test_loss:.4f}")
-print(f"Test accuracy: {100 * test_acc:.2f}%")
+# print(f"Test loss: {test_loss:.4f}")
+# print(f"Test accuracy: {100 * test_acc:.2f}%")
