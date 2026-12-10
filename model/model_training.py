@@ -1,5 +1,6 @@
 import copy
 import torch
+import time
 import torch.nn as nn
 from postprocessing.nms import greedy_nms
 from postprocessing.bboxes import iou, corners_to_center_size
@@ -78,12 +79,12 @@ def calc_losses(predictions, real_bboxes, real_labels, lambaCoords=5, lambdaNoOb
         + classLoss
     )
 
-    print(
-        "Coord:", coordLoss.item(),
-        "Confidence:", confidenceLoss.item(),
-        "NoObj:", noObjConfidenceLoss.item(),
-        "Class:", classLoss.item()
-    )
+    # print(
+    #     "Coord:", coordLoss.item(),
+    #     "Confidence:", confidenceLoss.item(),
+    #     "NoObj:", noObjConfidenceLoss.item(),
+    #     "Class:", classLoss.item()
+    # )
 
     return total_loss
 
@@ -107,26 +108,43 @@ def train_one_epoch(model, loader, optimizer, device):
         optimizer.zero_grad()
         
         logits = model(images)
+
+        if not torch.isfinite(logits).all():
+            print("Model predictions contain NaN/Inf")
+            print("Finite values:", torch.isfinite(logits).sum().item(),
+                "/", logits.numel())
+            print("Prediction range:",
+                logits.nan_to_num().min().item(),
+                logits.nan_to_num().max().item())
+            raise RuntimeError("Non-finite model predictions")
+
         batch_losses = []
         for i in range(logits.shape[0]):
-            loss = calc_losses(
-                logits[i],
-                bboxes[i],
-                labels[i]
-            )
+            loss = calc_losses(logits[i], bboxes[i], labels[i])
+
+            if not torch.isfinite(loss):
+                print("Non-finite loss on training batch")
+                print("Image index:", i)
+                print("Bounding boxes:", bboxes[i])
+                print("Labels:", labels[i])
+                raise RuntimeError("Non-finite training loss")
+
             batch_losses.append(loss)
 
         batch_loss = torch.stack(batch_losses).mean()
-        
+
         batch_loss.backward()
-        
+        torch.nn.utils.clip_grad_norm_(
+            model.parameters(),
+            max_norm=1.0
+        )
+
         optimizer.step()
         
         batch_size = images.size(0)
         total_loss += batch_loss.item() * batch_size
-        # total_correct += (logits.argmax(dim=1) == labels).sum().item()
         total_examples += batch_size
-    return total_loss/total_examples#, total_correct/total_examples
+    return total_loss/total_examples
 
 @torch.no_grad()
 def evaluate(model, loader, device):
@@ -158,35 +176,6 @@ def evaluate(model, loader, device):
         total_examples += batch_size
 
     return total_loss / total_examples
-# @torch.no_grad()
-# def evaluate(model, loader, device):
-    # """
-    # Evaluate classification loss and accuracy without gradient updates.
-    # """
-    # model.eval()
-    
-    # total_loss = 0.0
-    # total_correct = 0
-    # total_examples = 0
-    
-    # for images, bboxes, labels in loader:
-    #     images = images.to(device, non_blocking=True)
-    #     bboxes = [bbox.to(device) for bbox in bboxes]
-    #     labels = [
-    #         torch.tensor(label, dtype=torch.float32, device=device)
-    #         for label in labels
-    #     ]
-        
-    #     logits = model(images)
-    #     loss = calc_losses(logits, bboxes, labels)
-    #     pred = greedy_nms(logits) # will return bboxes with coords, confidence, labels
-        
-    #     batch_size = labels.size(0)
-    #     total_loss += loss.item() * batch_size
-    #     total_correct += (logits.argmax(dim=1) == labels).sum().item()
-    #     total_examples += batch_size
-        
-    # return total_loss/total_examples, total_correct/total_examples
 
 def fit_model(
     model,
@@ -214,39 +203,50 @@ def fit_model(
     history = {
         "train_loss": [], 
         "val_loss": [],
-        # "train_acc": [], 
-        # "val_acc": [], 
         "lr": []
     }
-    best_val_acc = -float("inf")
+    best_val_loss = float("inf")
     best_state = copy.deepcopy(model.state_dict())
     
     
     for epoch in range(1, epochs+1):
+        startTime = time.time()
         train_loss = train_one_epoch(
             model, train_loader, optimizer, device
         )
-        # train_loss, train_acc = train_one_epoch(
-        #     model, train_loader, optimizer, device
-        # )
     
         val_loss = evaluate(model, val_loader, device)
-        # val_loss, val_acc = evaluate(model, val_loader, device)
-    
-        # if val_acc > best_val_acc:
-        #     best_val_acc = val_acc
-        #     best_state = copy.deepcopy(model.state_dict())
-        if val_loss > best_val_acc:
-            best_val_acc = val_acc
+        
+        if val_loss < best_val_loss:
+            best_val_loss = val_loss
             best_state = copy.deepcopy(model.state_dict())
+            torch.save(
+                best_state,
+                "best_model.pth"
+            )
+            print("New best model saved! New loss:", best_val_loss)
     
         current_lr = optimizer.param_groups[0]["lr"]
         history["train_loss"].append(float(train_loss))
         history["val_loss"].append(float(val_loss))
-        # history["train_acc"].append(float(train_acc))
-        # history["val_acc"].append(float(val_acc))
         history["lr"].append(float(current_lr))
-    
+
+        checkpoint = {
+            "epoch": epoch + 1,
+            "model_state_dict": model.state_dict(),
+            "optimizer_state_dict": optimizer.state_dict(),
+            "train_loss": train_loss,
+            "val_loss": val_loss
+        }
+
+        torch.save(
+            checkpoint,
+            "traffic_sign_checkpoint.pth"
+        )
+        print("Epoch", epoch, "checkpoint saved! Train loss:", train_loss, ", val loss:", val_loss)
+        endTime = time.time()
+        print("Time:", endTime-startTime)
+        
         scheduler.step()
     
     model.load_state_dict(best_state)
