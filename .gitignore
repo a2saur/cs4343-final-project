@@ -2,3 +2,5 @@
 data/raw-data
 data/cleaned-data
 data/sample_data
+model/best_model.pth
+model/traffic_sign_checkpoint.pth
